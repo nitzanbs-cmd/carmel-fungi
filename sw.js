@@ -1,5 +1,5 @@
 ﻿// Keeps the app and the map tiles already seen available without reception.
-var CACHE = 'fungi-app-v31';
+var CACHE = 'fungi-app-v32';
 var SHELL = ['./', 'index.html', 'manifest.json', 'areas.json', 'contours.json', 'models_index.json', 'roads.json',
              'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
              'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
