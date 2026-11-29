@@ -1347,7 +1347,7 @@ function shrink(source, w, h) {
   var g = c.getContext('2d'); g.drawImage(source, 0, 0, c.width, c.height);
   // stamp on the photo: time, place and GPS accuracy at the moment of the shot
   var d = new Date(), fs = Math.max(14, Math.round(c.width / 40));
-  var txt = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) +
+  var txt = d.getDate() + '.' + (d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) +
     (lastFix ? '  ' + lastFix.lat.toFixed(5) + ', ' + lastFix.lon.toFixed(5) + '  GPS ±' + Math.round(lastFix.acc) + ' m' : '  no GPS');
   g.font = fs + 'px sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)';
   g.fillRect(0, c.height - fs * 1.6, g.measureText(txt).width + fs, fs * 1.6);
