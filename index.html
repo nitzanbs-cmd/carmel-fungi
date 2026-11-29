@@ -242,7 +242,9 @@
   <div class="bar">
     <div id="camLabel">מלמעלה</div>
     <button class="shutter" id="btnShutter" aria-label="צילום"></button>
+    <div id="camAcc" style="font-size:13px;margin-top:4px"></div>
     <button class="second small" style="margin-top:10px" id="btnCamClose">סגירה</button>
+    <button class="second small" style="margin-top:10px" id="btnCamNative">📷 מצלמת המכשיר (עם פוקוס)</button>
   </div>
 </div>
 <input type="file" id="fileFallback" accept="image/*" capture="environment" class="hidden">
@@ -488,7 +490,21 @@ function makeMap(id) {
     if (o) new OrthoLayer({ minZoom:14, maxZoom:20, minNativeZoom:14, maxNativeZoom:18, attribution:'אורתופוטו' }).addTo(m);
   });
   mapsGet('meta', 'heat').then(function (h) { if (h) addHeat(m, h); });
+  addRoads(m);
   return finishMap(m);
+}
+var roadsLoading = null;
+function addRoads(m) {   // Hof HaCarmel roads from OpenStreetMap (roads.json): solid = a private car can drive, dashed = dirt track, unknown
+  if (!roadsLoading) roadsLoading = fetch('roads.json').then(function (r) { return r.json(); }).catch(function () { roadsLoading = null; return null; });
+  roadsLoading.then(function (a) {
+    if (!a) return;
+    var pane = m.createPane('roads'); pane.style.zIndex = 390; pane.style.pointerEvents = 'none';
+    var rend = L.canvas({ pane:'roads' });
+    a.forEach(function (w) {
+      L.polyline(w[1], w[0] === 1 ? { renderer:rend, color:'#ffffff', weight:3, opacity:.9 }
+                                  : { renderer:rend, color:'#ffcc80', weight:2, opacity:.9, dashArray:'5 5' }).addTo(m);
+    });
+  });
 }
 function fetchHeat() {   // admin only: the heat map comes from the server once and is kept on the device
   return api('heatMap').then(function (r) {
@@ -1280,15 +1296,33 @@ function openCamera(label, shot) {
       ' <span id="tipArrow" style="cursor:pointer">▾</span><div id="tipLong" style="display:none;margin-top:4px">' + tip.l + '</div></div>';
     $('tipArrow').onclick = function () { var o = $('tipLong').style.display === 'none'; $('tipLong').style.display = o ? 'block' : 'none'; this.textContent = o ? '▴' : '▾'; };
   }
+  clearTimeout(camStopTimer); showCamAcc();
   if (camStream) { $('camera').classList.remove('hidden'); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('fileFallback').click(); return; }
   navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment', width:{ ideal:1920 }, height:{ ideal:1440 } }, audio:false })
-    .then(function (s) { camStream = s; $('camVideo').srcObject = s; $('camera').classList.remove('hidden'); })
+    .then(function (s) { camStream = s; $('camVideo').srcObject = s; $('camera').classList.remove('hidden'); camFocus(); })
     .catch(function () { $('fileFallback').click(); });
 }
-function closeCamera() {
-  $('camera').classList.add('hidden');
-  if (camStream) { camStream.getTracks().forEach(function (t) { t.stop(); }); camStream = null; }
+var camStopTimer = null, camAccTimer = null;
+function showCamAcc() {   // GPS accuracy shown while taking the photo
+  clearInterval(camAccTimer);
+  var f = function () { $('camAcc').textContent = lastFix ? 'דיוק GPS: ±' + Math.round(lastFix.acc) + ' מ\'' : 'אין GPS'; };
+  f(); camAccTimer = setInterval(f, 2000);
+}
+function camFocus(x, y) {   // continuous autofocus; a tap focuses on that point (where the phone allows it)
+  var t = camStream && camStream.getVideoTracks()[0]; if (!t || !t.getCapabilities) return;
+  var cap = t.getCapabilities(), modes = cap.focusMode || [], adv = {};
+  if (x !== undefined && cap.pointsOfInterest !== undefined) { adv.pointsOfInterest = [{ x:x, y:y }]; if (modes.indexOf('single-shot') >= 0) adv.focusMode = 'single-shot'; }
+  else if (modes.indexOf('continuous') >= 0) adv.focusMode = 'continuous';
+  if (Object.keys(adv).length) t.applyConstraints({ advanced:[adv] }).catch(function () {});
+  if (x !== undefined && !Object.keys(adv).length) toast('המכשיר לא מאפשר פוקוס בלחיצה כאן. אפשר "מצלמת המכשיר"', 4000);
+}
+$('camVideo').onclick = function (e) { var r = this.getBoundingClientRect(); camFocus((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
+$('btnCamNative').onclick = function () { $('fileFallback').click(); };
+function closeCamera() {   // the camera stays on for a while, so the phone does not ask for permission again on every photo
+  $('camera').classList.add('hidden'); clearInterval(camAccTimer);
+  clearTimeout(camStopTimer);
+  camStopTimer = setTimeout(function () { if (camStream) { camStream.getTracks().forEach(function (t) { t.stop(); }); camStream = null; } }, 10 * 60 * 1000);
 }
 function stampFirstShot() {   // time and place of the observation = moment of the first photo
   if (obs.t) return;
@@ -1302,7 +1336,14 @@ function storeShot(dataUrl) {
 function shrink(source, w, h) {
   var s = Math.min(1, PHOTO_MAX_PX / Math.max(w, h)), c = document.createElement('canvas');
   c.width = Math.round(w * s); c.height = Math.round(h * s);
-  c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+  var g = c.getContext('2d'); g.drawImage(source, 0, 0, c.width, c.height);
+  // stamp on the photo: time, place and GPS accuracy at the moment of the shot
+  var d = new Date(), fs = Math.max(14, Math.round(c.width / 40));
+  var txt = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) +
+    (lastFix ? '  ' + lastFix.lat.toFixed(5) + ', ' + lastFix.lon.toFixed(5) + '  GPS ±' + Math.round(lastFix.acc) + ' m' : '  no GPS');
+  g.font = fs + 'px sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)';
+  g.fillRect(0, c.height - fs * 1.6, g.measureText(txt).width + fs, fs * 1.6);
+  g.fillStyle = '#fff'; g.fillText(txt, fs / 2, c.height - fs * 0.5);
   return c.toDataURL('image/jpeg', 0.8);
 }
 $('btnShutter').onclick = function () {
