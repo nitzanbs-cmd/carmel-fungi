@@ -1114,7 +1114,7 @@ document.addEventListener('visibilitychange', function () { if (running && docum
 
 $('btnStart').onclick = function () {
   audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume();
-  beep('start'); keepAwake();
+  beep('start'); keepAwake(); warmCamera();
   visit.visit_id = uid(); visit.start = Date.now(); endTime = visit.start + SEARCH_MINUTES * 60000;
   outsideRun = 0; isOutside = false; lastTrackT = 0; running = true; offered = {};
   $('earlyBox').classList.add('hidden');
@@ -1296,14 +1296,23 @@ function openCamera(label, shot) {
       ' <span id="tipArrow" style="cursor:pointer">▾</span><div id="tipLong" style="display:none;margin-top:4px">' + tip.l + '</div></div>';
     $('tipArrow').onclick = function () { var o = $('tipLong').style.display === 'none'; $('tipLong').style.display = o ? 'block' : 'none'; this.textContent = o ? '▴' : '▾'; };
   }
-  clearTimeout(camStopTimer); showCamAcc();
+  showCamAcc();
   if (camStream) { $('camera').classList.remove('hidden'); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('fileFallback').click(); return; }
   navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment', width:{ ideal:1920 }, height:{ ideal:1440 } }, audio:false })
     .then(function (s) { camStream = s; $('camVideo').srcObject = s; $('camera').classList.remove('hidden'); camFocus(); })
     .catch(function () { $('fileFallback').click(); });
 }
-var camStopTimer = null, camAccTimer = null;
+var camStopTimer = null, camAccTimer = null, CAM_KEEP_MIN = 25;
+function warmCamera() {   // ask for the camera once at the start of the search; it stays on (hidden) for 25 minutes
+  if (camStream || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment', width:{ ideal:1920 }, height:{ ideal:1440 } }, audio:false })
+    .then(function (s) { camStream = s; $('camVideo').srcObject = s; camFocus(); stopCameraLater(); }).catch(function () {});
+}
+function stopCameraLater() {
+  clearTimeout(camStopTimer);
+  camStopTimer = setTimeout(function () { camStopTimer = null; if (camStream) { camStream.getTracks().forEach(function (t) { t.stop(); }); camStream = null; } }, CAM_KEEP_MIN * 60 * 1000);
+}
 function showCamAcc() {   // GPS accuracy shown while taking the photo
   clearInterval(camAccTimer);
   var f = function () { $('camAcc').textContent = lastFix ? 'דיוק GPS: ±' + Math.round(lastFix.acc) + ' מ\'' : 'אין GPS'; };
@@ -1321,8 +1330,7 @@ $('camVideo').onclick = function (e) { var r = this.getBoundingClientRect(); cam
 $('btnCamNative').onclick = function () { $('fileFallback').click(); };
 function closeCamera() {   // the camera stays on for a while, so the phone does not ask for permission again on every photo
   $('camera').classList.add('hidden'); clearInterval(camAccTimer);
-  clearTimeout(camStopTimer);
-  camStopTimer = setTimeout(function () { if (camStream) { camStream.getTracks().forEach(function (t) { t.stop(); }); camStream = null; } }, 10 * 60 * 1000);
+  if (!camStopTimer) stopCameraLater();   // the 25 minutes count from the start of the search, not from each photo
 }
 function stampFirstShot() {   // time and place of the observation = moment of the first photo
   if (obs.t) return;
