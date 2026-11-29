@@ -154,6 +154,7 @@
     <button class="second small hidden" style="width:100%;margin:4px 0" id="mAdmin">לוח בקרה</button>
     <a class="hidden" id="mDash" href="dashboard.html" target="_blank"><button class="second small" style="width:100%;margin:4px 0">דשבורד המחקר (מחשב)</button></a>
     <button class="second small hidden" style="width:100%;margin:4px 0" id="mTestKit">איפה מחפשים היום?</button>
+    <button class="second small" style="width:100%;margin:4px 0" id="mResetDay">🔄 יום שטח חדש (איפוס הסימונים)</button>
     <button class="second small" style="width:100%;margin:4px 0" id="mLogout">התנתקות</button>
     <p class="credit" style="margin:8px 0 0">funGIS · ניצן בר שמואל<br>מכון שמיר למחקר</p>
   </div>
@@ -1586,6 +1587,15 @@ function nearKitOnline() {
     kit = r; store('kit', r); visitedIds = {}; store('visitedIds', visitedIds); drawKit(); toast(r.radius_m > NEAR_KM * 1000 ? 'אין יער ממש לידך, ולכן התאים עד ' + (r.radius_m / 1000) + ' ק"מ ממך' : 'נוצרו 3 תאים ביער לידך', 6000);
   }).catch(function (e) { toast(errText(e)); });
 }
+// a new field day: clears "done" marks and backup choices on this device; what was sent stays on the server, unsent visits still go
+$('mResetDay').onclick = function () {
+  $('menu').classList.add('hidden');
+  if (!confirm('להתחיל יום שטח חדש? כל התאים יחזרו להיות לא מסומנים, והגיבויים שנבחרו יבוטלו. מה שכבר נשלח לא נמחק.')) return;
+  visitedIds = {}; store('visitedIds', visitedIds);
+  (kit.cells || []).forEach(function (c) { delete c.use_backup; delete c.done; });
+  store('kit', kit); if (kit.expert_day) saveExpertKit();
+  repFor = null; drawKit(); toast('מתחילים מחדש: כל התאים פתוחים', 5000);
+};
 $('mTestKit').onclick = function () { $('menu').classList.add('hidden'); choosing = true; showChoice(); };
 document.querySelectorAll('.back').forEach(function (b) { b.onclick = function () { goHome(); }; });   // not goHome(event): that opened the choice screen
 
