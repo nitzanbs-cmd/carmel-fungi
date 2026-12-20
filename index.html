@@ -492,6 +492,7 @@ var OrthoLayer = L.GridLayer.extend({ createTile:function (c, done) {
 var heatInfo = null;   // the loaded heat map (Nitzan only)
 // 20.12 her request: no heat map at all for now (expert field days) - true brings it back for the admin
 var HEAT_ON = false;
+var TEST_MODE_ALLOWED = false;   // 20.12 her request: no test mode, every visit is real
 function heatAllowed() { return HEAT_ON && session && session.admin && !store('heatLocked'); }
 function loadMapFile(file) {
   if (/\.json$/i.test(file.name)) {
@@ -1623,7 +1624,7 @@ function packVisit(auto) {
   var pkg = {
     auto:auto, scope:inExpertArea() ? 'expert' : '',   // fixed when recorded: decides the experts' or the community's sheet
     visit:{ visit_id:visit.visit_id, cell_id:visit.cell.id, quality:visit.quality, veg:visit.veg || '', start:visit.start, end:visit.end,
-            test:store('testMode') ? 1 : 0, replaced_of:visit.cell.replaced_of || '', replaced_reason:visit.cell.replaced_reason || '' },
+            test:TEST_MODE_ALLOWED && store('testMode') ? 1 : 0, replaced_of:visit.cell.replaced_of || '', replaced_reason:visit.cell.replaced_reason || '' },
     observations:visit.observations.map(function (o) {
       return { obs_id:o.obs_id, t:o.t, lat:o.lat, lon:o.lon, acc:o.acc, count:o.count,
                taxon_level:o.taxon_level, taxon_name:o.taxon_name, label:o.label, substrate:o.substrate || '', photos:o.photos };
@@ -1704,6 +1705,7 @@ function refreshExpertMenu() {
     ['mHistory', 'mMaps', 'mHeatLock', 'mAdmin', 'mDash', 'mTestKit'].forEach(function (id) { $(id).classList.add('hidden'); });
     if (store('heatLocked')) store('heatLocked', false);
   }
+  if (!TEST_MODE_ALLOWED) { if (store('testMode')) store('testMode', false); $('mTestMode').classList.add('hidden'); }   // 20.12: real field work
   $('mTestMode').textContent = store('testMode') ? '🧪 מצב בדיקה: פועל (לכבות)' : '🧪 מצב בדיקה: כבוי (להפעיל)';
   [homeMap, searchMap].forEach(function (m) {
     if (!m || !m._heatBtn) return;
