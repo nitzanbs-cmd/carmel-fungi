@@ -155,6 +155,7 @@
     <button class="second small hidden" style="width:100%;margin:4px 0" id="mAdmin">לוח בקרה</button>
     <a class="hidden" id="mDash" href="dashboard.html" target="_blank"><button class="second small" style="width:100%;margin:4px 0">דשבורד המחקר (מחשב)</button></a>
     <button class="second small hidden" style="width:100%;margin:4px 0" id="mTestKit">איפה מחפשים היום?</button>
+    <button class="second small" style="width:100%;margin:4px 0" id="mDayDl">📥 הורדת יום השטח והמפה (בבית, בוויפיי)</button>
     <button class="second small" style="width:100%;margin:4px 0" id="mName">🍄 שמות ותיקון תצפיות</button>
     <button class="second small" style="width:100%;margin:4px 0" id="mResetDay">🔄 יום שטח חדש (איפוס הסימונים)</button>
     <button class="second small" style="width:100%;margin:4px 0" id="mLogout">התנתקות</button>
@@ -489,7 +490,9 @@ var OrthoLayer = L.GridLayer.extend({ createTile:function (c, done) {
   return img;
 } });
 var heatInfo = null;   // the loaded heat map (Nitzan only)
-function heatAllowed() { return session && session.admin && !store('heatLocked'); }
+// 20.12 her request: no heat map at all for now (expert field days) - true brings it back for the admin
+var HEAT_ON = false;
+function heatAllowed() { return HEAT_ON && session && session.admin && !store('heatLocked'); }
 function loadMapFile(file) {
   if (/\.json$/i.test(file.name)) {
     var rd = new FileReader();
@@ -846,7 +849,7 @@ function afterLogin() {
   startGps(); goHome(!hasOpenKit());   // the choice only when there is no open kit (coming back from navigation keeps the kit)
   api('me').then(function (r) { session.access = r.access; session.admin = r.admin; session.role = r.role; store('session', session);
     $('mAdmin').classList.toggle('hidden', !r.admin);
-    if (r.admin) fetchHeat(); }).catch(function () {});
+    if (r.admin && HEAT_ON) fetchHeat(); }).catch(function () {});
 }
 
 // ================= 3. home =================
@@ -891,7 +894,8 @@ function prepExpertDay() {
     kit = { expert_day: r.day, cells: r.cells }; store('kit', kit); saveExpertKit();
     choosing = false; drawKit();
     var b = [90, 180, -90, -180];
-    r.cells.forEach(function (c) { b = [Math.min(b[0], c.center[0]), Math.min(b[1], c.center[1]), Math.max(b[2], c.center[0]), Math.max(b[3], c.center[1])]; });
+    r.cells.forEach(function (c) { [c].concat(c.backup ? [c.backup] : []).forEach(function (x) {   // spares' backups too
+      b = [Math.min(b[0], x.center[0]), Math.min(b[1], x.center[1]), Math.max(b[2], x.center[0]), Math.max(b[3], x.center[1])]; }); });
     toast('יום ' + r.day + ' נשמר בטלפון: ' + r.cells.length + ' תאים', 5000);
     setTimeout(function () { saveForestMap('expert', 'יום השטח', b); }, 800);
   }).catch(function (e) { toast(e.message === 'experts_only' ? 'יום שטח פתוח רק למומחים' : errText(e), 6000); });
@@ -1060,8 +1064,8 @@ function tileList(b, zMax) {
 function saveForestMap(model, name, box) {
   Promise.all([loadAreas(), loadModels()]).then(function () {
     var b = box || forestBox(model, name); if (!b) { toast('לא מצאתי את גבולות היער'); return; }
-    var zMax = 17, t = tileList(b, zMax);
-    while (t.length > 4000 && zMax > 15) t = tileList(b, --zMax);   // a big forest: less detail, not tens of thousands of tiles
+    var zMax = model === 'expert' ? 18 : 17, lim = model === 'expert' ? 9000 : 4000, t = tileList(b, zMax);   // field day: full detail
+    while (t.length > lim && zMax > 15) t = tileList(b, --zMax);   // a big forest: less detail, not tens of thousands of tiles
     var mb = Math.round(t.length * 2 * 15 / 1024);
     if (!confirm('לשמור את מפת ' + name + ' לשימוש בלי קליטה? בערך ' + mb + ' MB. כדאי בוויפיי.')) return;
     var urls = []; t.forEach(function (k) { TILE_URLS.forEach(function (u) { urls.push(u + k); }); });
@@ -1855,6 +1859,7 @@ function openNaming() {
   }).catch(function (e) { box.innerHTML = '<p>' + esc(errText(e)) + '</p>'; });
 }
 $('mName').onclick = openNaming;
+$('mDayDl').onclick = function () { $('menu').classList.add('hidden'); if (confirm('להוריד מחדש את כל תאי יום השטח (ראשיים, רזרבות, גיבויים ותאי חלקות) ואת המפה למכשיר?')) prepExpertDay(); };
 $('btnNameReload').onclick = openNaming;
 // a new field day: clears "done" marks and backup choices on this device; what was sent stays on the server, unsent visits still go
 $('mResetDay').onclick = function () {
