@@ -1970,7 +1970,9 @@ function openNaming() {
     obs.forEach(function (o, i) {
       var img = box.querySelector('[data-th="' + i + '"]');
       if (o.photos && o.photos.length) {
-        thumbs.push(function () { return api('photo', { obs_id:o.obs_id, kind:o.photos.indexOf('top') >= 0 ? 'top' : o.photos[0], thumb:true }).then(function (r) { img.src = 'data:image/jpeg;base64,' + r.data; }).catch(function () {}); });
+        var tries = 0, load = function () { return api('photo', { obs_id:o.obs_id, kind:o.photos.indexOf('top') >= 0 ? 'top' : o.photos[0], thumb:true }).then(function (r) { img.src = 'data:image/jpeg;base64,' + r.data; })
+          .catch(function () { if (++tries < 4) thumbs.push(load); else img.alt = 'התמונה לא נטענה. נגיעה פותחת אותה'; }); };   // a photo that failed goes back to the end of the line
+        thumbs.push(load);
         img.onclick = function () { photoViewer(o.obs_id, o.photos, 'תצפית ' + (o.label || i + 1)); };
       } else img.style.visibility = 'hidden';
       var lvBox = box.querySelector('[data-lv="' + i + '"]');
