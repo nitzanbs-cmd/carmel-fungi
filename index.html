@@ -176,6 +176,7 @@
     <p style="margin-top:6px">מה הצמחייה בתא?</p>
     <div class="chips" id="vegSeen"></div>
     <p>בלחיצה על "התחלתי" מתחיל טיימר של <b id="minutesTxt">20</b> דקות. אפשר לחפש בכל התא, ונשמע צליל אם יוצאים ממנו.</p>
+    <button id="btnSound" class="second small" type="button">🔊 בדיקת צליל</button>
     <button id="btnStart" disabled>התחלתי לחפש</button>
   </div>
 </section>
@@ -222,6 +223,16 @@
   <div class="pad">
     <p id="endMsg"></p>
     <div id="endCards"></div>
+    <div id="endRate" class="card hidden">
+      <b>אחרי החיפוש, עד כמה המקום טוב לפטריות?</b>
+      <p class="muted" style="margin:4px 0 0">לפי השטח עצמו, לא לפי כמה מצאתם</p>
+      <div class="rate" id="rateAfter"></div>
+      <p class="muted" style="display:flex;justify-content:space-between;margin:0 0 10px"><span>5 = מצוין</span><span>1 = גרוע</span></p>
+      <b>כמה מהתא היה עביר?</b>
+      <div class="chips" id="passable"></div>
+      <div id="blockedBox"><b>מה חסם?</b> <span class="muted">אפשר כמה</span><div class="chips" id="blockedBy"></div></div>
+    </div>
+    <p id="endNeed" class="muted hidden" style="text-align:center">כדי לשלוח: לדרג את המקום ולסמן כמה היה עביר</p>
     <button id="btnNothing" class="hidden">חיפשתי ולא מצאתי פטריות · שלח</button>
     <button id="btnSendNow">לשלוח עכשיו</button>
     <button id="btnSendLater" class="second">לשלוח אחר כך</button>
@@ -343,6 +354,7 @@ var session = store('session') || null;   // {email, token, access, admin, conse
 function api(action, body) {
   body = body || {}; body.action = action;
   if (session) { body.email = body.email || session.email; body.token = session.token; }
+  if (body.scope === undefined && { history:1, nameObs:1, photo:1, track:1 }[action]) body.scope = inExpertArea() ? 'expert' : '';   // experts' records are in their own sheet
   if (MOCK) return Mock.call(body);
   if (!navigator.onLine) return Promise.reject(new Error('offline'));
   return fetch(API_URL, { method:'POST', body:JSON.stringify(body), headers:{ 'Content-Type':'text/plain;charset=utf-8' } })
@@ -412,6 +424,7 @@ function refreshOutbox() {
 
 var sending = false;
 function sendPackage(pkg) {
+  if (pkg.skip) return api('skipUnit', Object.assign({ scope:'expert' }, pkg.skip)).then(function () { return outboxDel(pkg.visit.visit_id); });
   var obs = pkg.observations.map(function (o) {
     var c = Object.assign({}, o); delete c.photos; return c;
   });
@@ -541,6 +554,14 @@ function coneAngle(m) {   // the cone on the screen = heading + how far the map 
   var el = m._cone.getElement && m._cone.getElement(), svg = el && el.querySelector('.cone');
   if (svg && heading !== null) svg.style.transform = 'rotate(' + Math.round(heading + (m.getBearing ? m.getBearing() : 0)) + 'deg)';
 }
+function northLocked() { return store('northLock') !== false; }   // locked unless she opened it
+function applyNorthLock(m) {
+  if (!m._lockBtn) return;
+  var on = northLocked();
+  m._lockBtn.innerHTML = on ? '🔒' : '🔓'; m._lockBtn.title = on ? 'המפה נעולה לצפון' : 'המפה משוחררת';
+  if (m.touchRotate) m.touchRotate[on ? 'disable' : 'enable']();
+  if (on) { m._follow = false; m.setBearing(0); if (m._compBtn) { m._compBtn.style.background = ''; m._compBtn.style.color = ''; } }
+}
 var lastTurn = 0;
 function turnMap(m) {
   if (heading === null || !m.setBearing) return;
@@ -561,6 +582,13 @@ function startCompass() {   // iPhone asks permission once, on a tap
   });
   return compassOn;
 }
+
+// the cone does not wait for the 🧭 button: the first tap on an expert screen turns the compass on (the iPad asks for permission once)
+var compassTried = false;
+document.addEventListener('click', function () {
+  if (compassTried || compassOn || !session || !inExpertArea() || $('sHome').classList.contains('hidden') && $('sArrive').classList.contains('hidden') && $('sSearch').classList.contains('hidden')) return;
+  compassTried = true; startCompass();
+});
 
 function makeMap(id) {
   // from funGISc: the field maps turn with the device (compass button) and with two fingers
@@ -655,6 +683,7 @@ function finishMap(m) {
       var b = L.DomUtil.create('button', 'locate'); b.innerHTML = '🧭'; b.title = 'המפה מסתובבת איתי';
       L.DomEvent.disableClickPropagation(b);
       b.onclick = function () {
+        if (northLocked()) { toast('המפה נעולה עם הצפון למעלה. לשחרור לחצו על 🔒', 4000); return; }
         startCompass().then(function (ok) {
           if (!ok) { toast('אין מצפן בטלפון הזה, או שלא אושרה הרשאה', 6000); return; }
           m._follow = !m._follow; b.style.background = m._follow ? '#1a73e8' : ''; b.style.color = m._follow ? '#fff' : '';
@@ -662,9 +691,19 @@ function finishMap(m) {
           toast(m._follow ? 'המפה מסתובבת לפי הכיוון שלך' : 'צפון למעלה', 3000);
         });
       };
-      return b;
+      m._compBtn = b; return b;
     } });
     new Comp().addTo(m);
+    var Lock = L.Control.extend({ options:{ position:'bottomright' }, onAdd:function () {   // north stays up, also with two fingers (her request 27.12)
+      var b = L.DomUtil.create('button', 'locate'); m._lockBtn = b;
+      L.DomEvent.disableClickPropagation(b);
+      b.onclick = function () {
+        store('northLock', !northLocked()); compassMaps.forEach(applyNorthLock);
+        toast(northLocked() ? 'המפה נעולה: הצפון תמיד למעלה' : 'המפה משוחררת: אפשר לסובב בשתי אצבעות או עם 🧭', 4000);
+      };
+      return b;
+    } });
+    new Lock().addTo(m); applyNorthLock(m);
     m.on('rotate', function () { coneAngle(m); });   // turned by hand with two fingers
   }
   compassMaps.push(m);
@@ -905,6 +944,17 @@ function loadKit() {
   return api('kit').then(function (r) { kit = r; store('kit', r); drawKit(); })
     .catch(function () { /* offline: keep the kit stored on the phone */ });
 }
+// a unit that cannot be searched is marked 'not done' with the reason; it never counts as searched-and-nothing-found (27.12)
+var SKIP_WHY = [['slope', '⛰ שיפוע'], ['rock', '🪨 סלע / צוק'], ['vegetation', '🌿 צמחייה סבוכה'], ['road', '🚗 דרך לא עבירה'], ['time', '⏰ לא הספקנו']];
+function skipped() { return store('skippedIds') || {}; }
+function skipUnit(c, why) {   // why = '' takes the mark back
+  var s = skipped(), id = uid(); if (why) s[c.id] = why; else delete s[c.id];
+  store('skippedIds', s); skipFor = null; drawKit();
+  outboxPut({ auto:true, visit:{ visit_id:'skip_' + id }, observations:[], track:[],
+              skip:{ skip_id:id, cell_id:c.id, reason:why || 'cancelled', t:Date.now(), replaced_of:c.replaced_of || '' } })
+    .then(refreshOutbox).then(function () { toast(why ? 'תא ' + c.id + ' סומן "לא נעשה"' : 'הסימון בוטל'); sendOutbox(true); });
+}
+var skipFor = null;
 function saveExpertKit() { try { localStorage.setItem('expertDayKit', JSON.stringify(kit)); } catch (e) {} }
 function drawKit() {
   if (inExpertArea() && !kit.expert_day) {   // the expert day has its own copy on the device: it always comes back
@@ -923,6 +973,7 @@ function drawKit() {
     return { id:c.backup.id, center:c.backup.center, corners:c.backup.corners, walk:c.walk, spare:c.spare,
              replaced_of:c.id, replaced_reason:c.use_backup };
   });
+  var skips = kit.expert_day ? skipped() : {};
   var grp = store('dayGroup') || 'main';   // expert day: one group at a time on the map and in the list
   function grpOf(c) { return c.optional ? 'plots' : c.spare ? 'spare' : 'main'; }
   if (kit.expert_day) {
@@ -935,8 +986,8 @@ function drawKit() {
   cells.forEach(function (c, i) {
     var orig = kit.cells[i];
     if (kit.expert_day && grpOf(orig) !== grp) return;
-    var done = visitedIds[c.id] || c.done;
-    var poly = cellPolygon(c, { color: done ? '#d0d0d0' : '#ffd54f', weight:3, fillOpacity:.15 }).addTo(homeMap);
+    var done = visitedIds[c.id] || c.done, skip = kit.expert_day && !done && skips[c.id];
+    var poly = cellPolygon(c, { color: done ? '#d0d0d0' : skips[c.id] ? '#ef6c00' : '#ffd54f', dashArray: !done && skips[c.id] ? '6 6' : null, weight:3, fillOpacity:.15 }).addTo(homeMap);
     var name = kit.expert_day ? c.id : String(i + 1);
     poly.bindTooltip(name, { permanent:true, direction:'center', className:'' });
     kitLayers.push(poly); bounds.extend(poly.getBounds());
@@ -945,13 +996,15 @@ function drawKit() {
     var xr = kit.expert_day && !orig.optional && !done;
     html += '<div class="cellrow"><div class="num" style="' + (done ? 'background:#888' : '') + '">' + (kit.expert_day ? c.walk : i + 1) + '</div>' +
       '<div class="grow">תא ' + name + (done ? ' · <span class="muted">דווח</span>' : '') +
+      (skip ? ' · <span style="color:#b34700;font-weight:700">לא נעשה: ' + SKIP_WHY.filter(function (w) { return w[0] === skip; }).map(function (w) { return w[1]; })[0] + '</span>' : '') +
+      (kit.expert_day && !done && skipFor === c.id ? '<br>' + SKIP_WHY.map(function (w) { return '<button class="small" data-sk="' + i + '" data-why="' + w[0] + '">' + w[1] + '</button>'; }).join('') + '<button class="small second" data-skx="1">ביטול</button>' : '') +
       (c.replaced_of ? '<br><span class="muted">גיבוי במקום ' + c.replaced_of + ' (' + (c.replaced_reason === 'slope' ? 'שיפוע' : 'צמחייה סבוכה') + ')</span>' : '') +
       (xr && !orig.use_backup && orig.backup === null ? '<br><span class="muted">אין יחידת גיבוי. אם אי אפשר להיכנס, מדלגים</span>' : '') +
       (xr && repFor === orig.id && orig.backup ? '<br><button class="small" data-xs="' + i + '">⛰ שיפוע</button><button class="small" data-xv="' + i + '">🌿 צמחייה סבוכה</button><button class="small second" data-rc="1">ביטול</button>' : '') +
       (xr && repFor === orig.id && orig.use_backup ? '<br><button class="small second" data-xu="' + i + '">חזרה ליחידה המקורית</button><button class="small second" data-rc="1">ביטול</button>' : '') +
       (c.slope >= STEEP_DEG ? '<br><span style="color:#b3261e;font-weight:700">⚠ שיפוע תלול, כ-' + Math.round(c.slope) + '°. זהירות</span>' : '') +
       '<br>ניווט לתא: ' + navLinks(c.center[0], c.center[1]) + '</div>' +
-      (done ? '' : kit.expert_day ? (xr && (orig.backup || orig.use_backup) && repFor !== orig.id ? '<button class="small second" data-rep="' + orig.id + '">' + (orig.use_backup ? 'ביטול החלפה' : 'להחליף') + '</button>' : '') +
+      (done ? '' : skip ? '<button class="small second" data-sku="' + i + '">ביטול הסימון</button>' : kit.expert_day ? (skipFor === c.id ? '' : '<button class="small second" data-sko="' + c.id + '">לא נעשה</button>') + (xr && (orig.backup || orig.use_backup) && repFor !== orig.id ? '<button class="small second" data-rep="' + orig.id + '">' + (orig.use_backup ? 'ביטול החלפה' : 'להחליף') + '</button>' : '') +
         '<button class="small" data-go="' + i + '">הגעתי</button>' : repFor === c.id
         ? '<button class="small" data-rs="' + c.id + '">⛰ שיפוע מסוכן</button>' +
           '<button class="small second" data-ro="' + c.id + '">סיבה אחרת</button>' +
@@ -967,6 +1020,10 @@ function drawKit() {
   else if ($('btnOtherKit')) $('btnOtherKit').onclick = function () { choosing = true; showChoice(); };
   sheet.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { var k = Number(b.dataset.go); arrive(cells[k], kit.expert_day ? cells[k].id : k + 1); }; });
   sheet.querySelectorAll('[data-grp]').forEach(function (b) { b.onclick = function () { store('dayGroup', b.dataset.grp); repFor = null; drawKit(); }; });
+  sheet.querySelectorAll('[data-sko]').forEach(function (b) { b.onclick = function () { skipFor = b.dataset.sko; repFor = null; drawKit(); }; });
+  sheet.querySelectorAll('[data-skx]').forEach(function (b) { b.onclick = function () { skipFor = null; drawKit(); }; });
+  sheet.querySelectorAll('[data-sk]').forEach(function (b) { b.onclick = function () { skipUnit(cells[Number(b.dataset.sk)], b.dataset.why); }; });
+  sheet.querySelectorAll('[data-sku]').forEach(function (b) { b.onclick = function () { skipUnit(cells[Number(b.dataset.sku)], ''); }; });
   function useBackup(k, why) { kit.cells[k].use_backup = why; repFor = null; store('kit', kit); saveExpertKit(); drawKit(); }
   sheet.querySelectorAll('[data-xs]').forEach(function (b) { b.onclick = function () { useBackup(Number(b.dataset.xs), 'slope'); toast('עוברים ליחידת הגיבוי ' + kit.cells[b.dataset.xs].backup.id, 5000); }; });
   sheet.querySelectorAll('[data-xv]').forEach(function (b) { b.onclick = function () { useBackup(Number(b.dataset.xv), 'vegetation'); toast('עוברים ליחידת הגיבוי ' + kit.cells[b.dataset.xv].backup.id, 5000); }; });
@@ -1176,6 +1233,7 @@ function arrive(cell, num) {
   show('sArrive'); $('menu').classList.add('hidden');
 }
 $('btnArriveBack').onclick = goHome;
+$('btnSound').onclick = function () { wakeAudio(); beep('exit'); toast('שמעתם שני צלילים? אם לא, הגבירו את הווליום ולחצו שוב', 5000); };
 $('obsCount').onclick = function () { obsListSheet(); };
 
 // ================= 5. search =================
@@ -1202,8 +1260,21 @@ function distOutside(lat, lon, pts) {   // metres from the cell edge (0 inside)
   return best;
 }
 // soft chimes: a bell-like note (soft attack, long fade) instead of a hard beep
+// iPad: sounds also in silent mode, and they come back after the device camera (which stops the sound of the page)
+function wakeAudio() {   // called on a tap
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state === 'running') return Promise.resolve();
+  var a = audio;
+  return Promise.race([a.resume(), new Promise(function (r) { setTimeout(r, 700); })]).catch(function () {}).then(function () {
+    if (a.state !== 'running' && a === audio) { try { a.close(); } catch (e) {} audio = null; }   // stuck: the next tap makes a new one
+  });
+}
+['touchend', 'click'].forEach(function (ev) { window.addEventListener(ev, function () { if (running && (!audio || audio.state !== 'running')) wakeAudio(); }, true); });
+document.addEventListener('visibilitychange', function () { if (running && audio && document.visibilityState === 'visible' && audio.state !== 'running') audio.resume().catch(function () {}); });
 function chime(notes, gap, wave) {
   if (!audio) return;
+  if (audio.state !== 'running') audio.resume().catch(function () {});
   notes.forEach(function (f, i) {
     if (!f) return;   // 0 = a rest
     var t0 = audio.currentTime + i * (gap || 0.22);
@@ -1270,7 +1341,7 @@ setInterval(function () {
 }, 1000);
 
 $('btnStart').onclick = function () {
-  audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume();
+  wakeAudio();
   beep('start'); keepAwake(); warmCamera();
   visit.visit_id = uid(); visit.start = Date.now(); endTime = visit.start + SEARCH_MINUTES * 60000;
   outsideRun = 0; isOutside = false; lastTrackT = 0; running = true; offered = {};
@@ -1300,7 +1371,7 @@ fixListeners.push(function (f) {
   isOutside = outsideRun >= EXIT_FIXES;
   $('exitAlert').style.display = isOutside ? 'block' : 'none';
   if (isOutside && Date.now() - lastAlertT >= ALERT_REPEAT_S * 1000) { lastAlertT = Date.now(); beep('exit'); buzz([200, 120, 200]); }
-  $('searchStatus').textContent = 'דיוק GPS ' + Math.round(f.acc) + ' מ\' · ' + (d === 0 ? 'בתוך התא' : Math.round(d) + ' מ\' מחוץ לתא');
+  $('searchStatus').textContent = 'דיוק GPS ' + Math.round(f.acc) + ' מ\' · ' + (d === 0 ? 'בתוך התא' : Math.round(d) + ' מ\' מחוץ לתא') + (audio && audio.state === 'running' ? '' : ' · 🔇 אין צליל, געו במסך');
   if (f.t - lastTrackT >= TRACK_EVERY_S * 1000) {
     lastTrackT = f.t;
     visit.track.push({ t:f.t, lat:+f.lat.toFixed(7), lon:+f.lon.toFixed(7), acc:Math.round(f.acc * 10) / 10, d:Math.round(d * 10) / 10, alert:isOutside ? 1 : 0 });
@@ -1314,6 +1385,7 @@ var EARLY_RULES = [{ min:15, max:0, msg:'15 דקות בלי פטריות. לסי
 var offered = {};
 function fungiFound() { return visit.observations.reduce(function (s, o) { return s + (Number(o.count) || 0); }, 0); }
 function offerEarlyEnd() {
+  if (inExpertArea()) return;   // experts always search the full 20 minutes: stopping early biases the test (27.12)
   var mins = (Date.now() - visit.start) / 60000;
   EARLY_RULES.forEach(function (r, i) {
     if (offered[i] || mins < r.min || fungiFound() > r.max) return;
@@ -1581,6 +1653,7 @@ function showEnd(timeUp) {
       ' · ' + (o.countLabel || o.count) + ' פרטים <button type="button" class="small second" data-edit="' + o.obs_id + '" style="width:auto;display:inline-block;padding:2px 10px;margin:0">✏️ עריכה</button><div class="thumbs">' +
       SHOTS.map(function (s) { return o.photos[s[0]] ? '<img src="' + o.photos[s[0]] + '">' : ''; }).join('') + '</div></div>';
   }).join('');
+  drawEndRate();
   var none = visit.observations.length === 0;
   $('btnNothing').classList.toggle('hidden', !none);
   $('btnSendNow').classList.toggle('hidden', none);
@@ -1588,6 +1661,24 @@ function showEnd(timeUp) {
   if (!none) $('endCards').insertAdjacentHTML('beforeend', '<button class="second" id="btnMore">עוד תצפית</button>');
   if (!none) $('btnMore').onclick = function () { $('btnPlus').onclick(); };
   $('endCards').querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { editLocalObs(b.dataset.edit, function () { showEnd(false); }); }; });
+}
+// after the search (27.12): the place is rated again, and how much of the cell could be walked
+var PASSABLE = [['all', 'כולו'], ['most', 'רובו'], ['half', 'כחצי'], ['little', 'מעט']];
+var BLOCKERS = [['slope', '⛰ שיפוע'], ['rock', '🪨 סלע / צוק'], ['vegetation', '🌿 צמחייה סבוכה'], ['other', '✏️ אחר']];
+function drawEndRate() {
+  var on = inExpertArea(); $('endRate').classList.toggle('hidden', !on);
+  function row(id, list, isOn, pick) {
+    var box = $(id); box.innerHTML = '';
+    list.forEach(function (x) { var b = document.createElement('button'); b.type = 'button'; b.textContent = x[1]; b.className = isOn(x[0]) ? 'on' : '';
+      b.onclick = function () { pick(x[0]); saveDraft(); drawEndRate(); }; box.appendChild(b); });
+  }
+  row('rateAfter', [1, 2, 3, 4, 5].map(function (q) { return [q, q]; }), function (q) { return visit.quality_after === q; }, function (q) { visit.quality_after = q; });
+  row('passable', PASSABLE, function (k) { return visit.passable === k; }, function (k) { visit.passable = k; if (k === 'all') visit.blocked_by = []; });
+  var bl = visit.blocked_by || [];
+  row('blockedBy', BLOCKERS, function (k) { return bl.indexOf(k) >= 0; }, function (k) { visit.blocked_by = bl.indexOf(k) >= 0 ? bl.filter(function (z) { return z !== k; }) : bl.concat(k); });
+  $('blockedBox').classList.toggle('hidden', !visit.passable || visit.passable === 'all');
+  var ready = !on || !!(visit.quality_after && visit.passable);
+  ['btnNothing', 'btnSendNow', 'btnSendLater'].forEach(function (id) { $(id).disabled = !ready; }); $('endNeed').classList.toggle('hidden', ready);
 }
 // fix an observation already saved in this visit (more individuals seen a moment later, a name)
 function editLocalObs(id, after) {
@@ -1624,7 +1715,8 @@ function packVisit(auto) {
   var pkg = {
     auto:auto, scope:inExpertArea() ? 'expert' : '',   // fixed when recorded: decides the experts' or the community's sheet
     visit:{ visit_id:visit.visit_id, cell_id:visit.cell.id, quality:visit.quality, veg:visit.veg || '', start:visit.start, end:visit.end,
-            test:TEST_MODE_ALLOWED && store('testMode') ? 1 : 0, replaced_of:visit.cell.replaced_of || '', replaced_reason:visit.cell.replaced_reason || '' },
+            test:TEST_MODE_ALLOWED && store('testMode') ? 1 : 0, replaced_of:visit.cell.replaced_of || '', replaced_reason:visit.cell.replaced_reason || '',
+            quality_after:visit.quality_after || '', passable:visit.passable || '', blocked_by:(visit.blocked_by || []).join(',') },
     observations:visit.observations.map(function (o) {
       return { obs_id:o.obs_id, t:o.t, lat:o.lat, lon:o.lon, acc:o.acc, count:o.count,
                taxon_level:o.taxon_level, taxon_name:o.taxon_name, label:o.label, substrate:o.substrate || '', photos:o.photos };
@@ -1656,7 +1748,7 @@ function photoViewer(obsId, kinds, caption) {
     api('photo', { obs_id:obsId, kind:kind }).then(function (r) { v.querySelector('#pvImg').src = 'data:image/jpeg;base64,' + r.data; })
       .catch(function (e) { toast(errText(e)); });
   }
-  var names = { top:'מלמעלה', under:'מלמטה', habitat:'בית הגידול' };
+  var names = { top:'מלמעלה', under:'מלמטה', habitat:'בית הגידול', foot:'בסיס הרגל' };
   v.querySelector('#pvKinds').innerHTML = kinds.map(function (k) { return '<button data-k="' + k + '">' + names[k] + '</button>'; }).join('');
   v.querySelectorAll('[data-k]').forEach(function (b) { b.onclick = function () { load(b.dataset.k); }; });
   if (kinds.length) load(kinds[0]);
@@ -1805,6 +1897,7 @@ function nearKitOnline() {
 }
 // ================= naming / fixing my observations after sending (from funGISc, 9.12) =================
 var NAME_LEVELS = [['species', 'מין'], ['genus', 'סוג'], ['family', 'משפחה'], ['', 'לא יודע/ת']];
+var nameRun = 0;
 function openNaming() {
   $('menu').classList.add('hidden'); show('sName');
   var box = $('nameList'), waiting = +($('outboxCount').textContent || 0);
@@ -1812,8 +1905,8 @@ function openNaming() {
   api('history').then(function (r) {
     var mine = r.visits.filter(function (v) { return v.mine; });
     var obs = [];
-    mine.sort(function (a, b) { return new Date(a.start) - new Date(b.start); }).forEach(function (v, vi) {
-      v.observations.forEach(function (o) { o._visit = vi + 1; o._date = new Date(v.start).toLocaleDateString('he-IL'); obs.push(o); });
+    mine.sort(function (a, b) { return inExpertArea() ? new Date(b.start) - new Date(a.start) : new Date(a.start) - new Date(b.start); }).forEach(function (v, vi) {   // experts: the last field day first
+      v.observations.forEach(function (o) { o._visit = v.cell_id && inExpertArea() ? v.cell_id : vi + 1; o._date = new Date(v.start).toLocaleDateString('he-IL'); obs.push(o); });
     });
     var named = obs.filter(function (o) { return o.id_name || o.id_level; }).length;
     box.innerHTML = '<p style="margin:0 0 6px">לכל תצפית שצילמת: בוחרים רמה וכותבים שם. אפשר לשנות כמה פעמים שרוצים.</p>' +
@@ -1834,10 +1927,11 @@ function openNaming() {
           '<label class="muted" style="display:block;margin-top:6px">מספר פרטים <input type="number" min="1" inputmode="numeric" data-cn="' + i + '" value="' + esc(o.count_fix || o.count) + '" style="width:90px;display:inline-block"></label>' +
           '<button class="small" data-save="' + i + '" style="margin-top:6px">שמירה</button></div>';
       }).join('');
+    var thumbs = [], thumbRun = ++nameRun;   // photos load two at a time: the server answers one call after the other
     obs.forEach(function (o, i) {
       var img = box.querySelector('[data-th="' + i + '"]');
       if (o.photos && o.photos.length) {
-        api('photo', { obs_id:o.obs_id, kind:o.photos[0], thumb:true }).then(function (r) { img.src = 'data:image/jpeg;base64,' + r.data; }).catch(function () {});
+        thumbs.push(function () { return api('photo', { obs_id:o.obs_id, kind:o.photos.indexOf('top') >= 0 ? 'top' : o.photos[0], thumb:true }).then(function (r) { img.src = 'data:image/jpeg;base64,' + r.data; }).catch(function () {}); });
         img.onclick = function () { photoViewer(o.obs_id, o.photos, 'תצפית ' + (o.label || i + 1)); };
       } else img.style.visibility = 'hidden';
       var lvBox = box.querySelector('[data-lv="' + i + '"]');
@@ -1858,6 +1952,8 @@ function openNaming() {
         }).catch(function (e) { toast(errText(e)); });
       };
     });
+    function nextThumb() { if (thumbs.length && thumbRun === nameRun && !$('sName').classList.contains('hidden')) thumbs.shift()().then(nextThumb); }
+    nextThumb(); nextThumb();
   }).catch(function (e) { box.innerHTML = '<p>' + esc(errText(e)) + '</p>'; });
 }
 $('mName').onclick = openNaming;
@@ -1867,7 +1963,7 @@ $('btnNameReload').onclick = openNaming;
 $('mResetDay').onclick = function () {
   $('menu').classList.add('hidden');
   if (!confirm('להתחיל יום שטח חדש? כל התאים יחזרו להיות לא מסומנים, והגיבויים שנבחרו יבוטלו. מה שכבר נשלח לא נמחק.')) return;
-  visitedIds = {}; store('visitedIds', visitedIds);
+  visitedIds = {}; store('visitedIds', visitedIds); store('skippedIds', {});
   (kit.cells || []).forEach(function (c) { delete c.use_backup; delete c.done; });
   store('kit', kit); if (kit.expert_day) saveExpertKit();
   repFor = null; drawKit(); toast('מתחילים מחדש: כל התאים פתוחים', 5000);
@@ -1985,6 +2081,8 @@ var Mock = (function () {
       if (o.photos.indexOf(b.kind) < 0) o.photos.push(b.kind); S.photos[b.obs_id + '_' + b.kind] = b.data; return { ok:true }; },
     history:function (b) { var u = auth(b); return { ok:true, access:u.access, visits:visitsOf(function (v) { return v.email === b.email || u.access === 'all'; })
       .map(function (v) { v.mine = v.email === b.email; v.who = v.mine ? 'אני' : 'משתתף ' + S.users[v.email].no; return v; }) }; },
+    skipUnit:function (b) { auth(b); (S.skips = S.skips || []).push({ cell_id:b.cell_id, reason:b.reason }); return { ok:true }; },
+    nameObs:function (b) { auth(b); return { ok:true }; },
     photo:function (b) { auth(b); return { ok:true, data:S.photos[b.obs_id + '_' + b.kind] }; },
     track:function (b) { auth(b); return { ok:true, points:S.tracks[b.visit_id] || [] }; },
     adminData:function (b) { auth(b);
@@ -2008,7 +2106,7 @@ var Mock = (function () {
   function visitsOf(filter) {
     var byId = {}; cells.forEach(function (c) { byId[c.id] = c; });
     return S.visits.filter(filter).map(function (v) {
-      return { visit_id:v.visit_id, email:v.email, cell:pub(byId[v.cell_id]), quality:v.quality, start:v.start,
+      return { visit_id:v.visit_id, email:v.email, cell_id:v.cell_id, cell:byId[v.cell_id] ? pub(byId[v.cell_id]) : null, quality:v.quality, start:v.start,
                minutes:(v.end - v.start) / 60000, nothing_found:v.nothing_found,
                observations:S.obs.filter(function (o) { return o.visit_id === v.visit_id; })
                  .map(function (o) { return { obs_id:o.obs_id, lat:o.lat, lon:o.lon, count:o.count, label:o.label, photos:o.photos }; }) };
