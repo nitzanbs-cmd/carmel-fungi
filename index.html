@@ -231,8 +231,15 @@
       <b>כמה מהתא היה עביר?</b>
       <div class="chips" id="passable"></div>
       <div id="blockedBox"><b>מה חסם?</b> <span class="muted">אפשר כמה</span><div class="chips" id="blockedBy"></div></div>
+      <hr style="border:0;border-top:1px solid #ddd;margin:14px 0">
+      <b>אילו מחטניים יש בתא?</b> <span class="muted">אפשר כמה</span><div class="chips" id="vConifer"></div>
+      <b>אילו רחבי עלים?</b> <span class="muted">אפשר כמה</span><div class="chips" id="vBroad"></div>
+      <div id="vHeightBox"><b>גובה רוב העצים</b><div class="chips" id="vHeight"></div></div>
+      <b>שיחים</b><div class="chips" id="vShrubs"></div>
+      <b>הערה על השטח</b> <span class="muted">לא חובה</span>
+      <textarea id="siteNote" maxlength="500" placeholder="כל מה שחשוב לזכור על התא" style="width:100%;min-height:64px;font:inherit;padding:10px;border-radius:10px;border:1px solid #bbb;box-sizing:border-box;margin-top:8px"></textarea>
     </div>
-    <p id="endNeed" class="muted hidden" style="text-align:center">כדי לשלוח: לדרג את המקום ולסמן כמה היה עביר</p>
+    <p id="endNeed" class="muted hidden" style="text-align:center"></p>
     <button id="btnNothing" class="hidden">חיפשתי ולא מצאתי פטריות · שלח</button>
     <button id="btnSendNow">לשלוח עכשיו</button>
     <button id="btnSendLater" class="second">לשלוח אחר כך</button>
@@ -1528,7 +1535,10 @@ function renderStep(autoCamera) {
       return '<button data-t="' + t[0] + '" style="font-size:20px;padding:12px 18px" class="' +
              (obs.taxon_level === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>' +
       (obs.taxon_level ? '<input type="text" id="taxName" style="margin-top:12px" placeholder="שם ה' +
-        { species:'מין', genus:'סוג', family:'משפחה' }[obs.taxon_level] + '" value="' + esc(obs.taxon_name) + '">' : '');
+        { species:'מין', genus:'סוג', family:'משפחה' }[obs.taxon_level] + '" value="' + esc(obs.taxon_name) + '">' : '') +
+      '<p style="margin:14px 0 0">הערה <span class="muted">לא חובה, גם אם לא יודעים מה זה</span></p>' +
+      '<textarea id="obsNote" maxlength="300" placeholder="למשל: כובע דביק, ריח אניס" style="width:100%;min-height:64px;font:inherit;padding:10px;border-radius:10px;border:1px solid #bbb;box-sizing:border-box;margin-top:8px">' + esc(obs.note || '') + '</textarea>';
+    $('obsNote').oninput = function () { obs.note = this.value; };
     body.querySelectorAll('[data-t]').forEach(function (b) {
       b.onclick = function () { obs.taxon_level = b.dataset.t; if (!obs.taxon_level) obs.taxon_name = ''; renderStep();
         if ($('taxName')) $('taxName').focus(); };
@@ -1630,7 +1640,7 @@ $('fileFallback').onchange = function () {
   img.src = URL.createObjectURL(f); this.value = '';
 };
 function saveObs() {
-  obs.taxon_name = obs.taxon_level ? String(obs.taxon_name || '').trim() : '';
+  obs.taxon_name = obs.taxon_level ? String(obs.taxon_name || '').trim() : ''; obs.note = String(obs.note || '').trim();
   if (!obs.taxon_name) obs.taxon_level = '';
   var unnamed = visit.observations.filter(function (o) { return !o.taxon_name; }).length;
   obs.label = obs.taxon_name || ('מין ' + HEB_LABELS[unnamed % HEB_LABELS.length]);
@@ -1651,7 +1661,7 @@ function showEnd(timeUp) {
     return '<div class="card"><b>' + esc(o.label) + '</b>' +
       (o.taxon_level ? ' <span class="muted">(' + { species:'מין', genus:'סוג', family:'משפחה' }[o.taxon_level] + ')</span>' : '') +
       ' · ' + (o.countLabel || o.count) + ' פרטים <button type="button" class="small second" data-edit="' + o.obs_id + '" style="width:auto;display:inline-block;padding:2px 10px;margin:0">✏️ עריכה</button><div class="thumbs">' +
-      SHOTS.map(function (s) { return o.photos[s[0]] ? '<img src="' + o.photos[s[0]] + '">' : ''; }).join('') + '</div></div>';
+      SHOTS.map(function (s) { return o.photos[s[0]] ? '<img src="' + o.photos[s[0]] + '">' : ''; }).join('') + '</div>' + (o.note ? '<p class="muted" style="margin:6px 0 0">📝 ' + esc(o.note) + '</p>' : '') + '</div>';
   }).join('');
   drawEndRate();
   var none = visit.observations.length === 0;
@@ -1665,11 +1675,23 @@ function showEnd(timeUp) {
 // after the search (27.12): the place is rated again, and how much of the cell could be walked
 var PASSABLE = [['all', 'כולו'], ['most', 'רובו'], ['half', 'כחצי'], ['little', 'מעט']];
 var BLOCKERS = [['slope', '⛰ שיפוע'], ['rock', '🪨 סלע / צוק'], ['vegetation', '🌿 צמחייה סבוכה'], ['other', '✏️ אחר']];
+// what grows in the cell, answered after walking it; the short question before the search stays, to compare with day 1
+var CONIFERS = [['pine', 'אורן'], ['cypress', 'ברוש'], ['other', '✏️ אחר'], ['none', 'אין']];
+var BROADLEAVES = [['oak', 'אלון'], ['pistacia', 'אלה'], ['carob', 'חרוב'], ['eucalyptus', 'אקליפטוס'], ['other', '✏️ אחר'], ['none', 'אין']];
+var HEIGHTS = [['low', 'נמוכים'], ['medium', 'בינוניים'], ['tall', 'גבוהים']];
+var SHRUBS = [['none', 'אין'], ['few', 'מעט'], ['many', 'הרבה']];
+function treePick(list, k) {   // several can be marked; 'none' stands alone; 'other' asks what
+  list = (list || []).slice(); var at = list.findIndex(function (z) { return z.split(':')[0] === k; });
+  if (at >= 0) { list.splice(at, 1); return list; }
+  if (k === 'none') return ['none'];
+  if (k === 'other') { var w = prompt('איזה עץ?', ''); if (!w || !w.trim()) return list; k = 'other:' + w.trim().replace(/;/g, ',').slice(0, 60); }
+  return list.filter(function (z) { return z !== 'none'; }).concat(k);
+}
 function drawEndRate() {
   var on = inExpertArea(); $('endRate').classList.toggle('hidden', !on);
   function row(id, list, isOn, pick) {
     var box = $(id); box.innerHTML = '';
-    list.forEach(function (x) { var b = document.createElement('button'); b.type = 'button'; b.textContent = x[1]; b.className = isOn(x[0]) ? 'on' : '';
+    list.forEach(function (x) { var b = document.createElement('button'); b.type = 'button'; var hit = isOn(x[0]); b.textContent = typeof hit === 'string' ? '✏️ ' + hit : x[1]; b.className = hit ? 'on' : '';
       b.onclick = function () { pick(x[0]); saveDraft(); drawEndRate(); }; box.appendChild(b); });
   }
   row('rateAfter', [1, 2, 3, 4, 5].map(function (q) { return [q, q]; }), function (q) { return visit.quality_after === q; }, function (q) { visit.quality_after = q; });
@@ -1677,7 +1699,21 @@ function drawEndRate() {
   var bl = visit.blocked_by || [];
   row('blockedBy', BLOCKERS, function (k) { return bl.indexOf(k) >= 0; }, function (k) { visit.blocked_by = bl.indexOf(k) >= 0 ? bl.filter(function (z) { return z !== k; }) : bl.concat(k); });
   $('blockedBox').classList.toggle('hidden', !visit.passable || visit.passable === 'all');
-  var ready = !on || !!(visit.quality_after && visit.passable);
+  function inList(list) { return function (k) { var z = (list || []).filter(function (y) { return y.split(':')[0] === k; })[0]; return z ? (z.indexOf(':') > 0 ? z.slice(6) : true) : false; }; }
+  row('vConifer', CONIFERS, inList(visit.conifers), function (k) { visit.conifers = treePick(visit.conifers, k); });
+  row('vBroad', BROADLEAVES, inList(visit.broadleaves), function (k) { visit.broadleaves = treePick(visit.broadleaves, k); });
+  row('vHeight', HEIGHTS, function (k) { return visit.tree_height === k; }, function (k) { visit.tree_height = k; });
+  row('vShrubs', SHRUBS, function (k) { return visit.shrubs === k; }, function (k) { visit.shrubs = k; });
+  var co = visit.conifers || [], br = visit.broadleaves || [], noTrees = co[0] === 'none' && br[0] === 'none';
+  if (noTrees) visit.tree_height = '';
+  $('vHeightBox').classList.toggle('hidden', noTrees);
+  if (document.activeElement !== $('siteNote')) $('siteNote').value = visit.site_note || '';
+  $('siteNote').oninput = function () { visit.site_note = this.value; }; $('siteNote').onchange = saveDraft;
+  var miss = [];
+  if (!visit.quality_after) miss.push('דירוג'); if (!visit.passable) miss.push('עבירות'); if (!co.length) miss.push('מחטניים'); if (!br.length) miss.push('רחבי עלים');
+  if (!noTrees && !visit.tree_height) miss.push('גובה העצים'); if (!visit.shrubs) miss.push('שיחים');
+  $('endNeed').textContent = 'כדי לשלוח חסר: ' + miss.join(', ');
+  var ready = !on || !miss.length;
   ['btnNothing', 'btnSendNow', 'btnSendLater'].forEach(function (id) { $(id).disabled = !ready; }); $('endNeed').classList.toggle('hidden', ready);
 }
 // fix an observation already saved in this visit (more individuals seen a moment later, a name)
@@ -1688,6 +1724,7 @@ function editLocalObs(id, after) {
   n = parseInt(n, 10); if (n > 0 && n !== o.count) { o.count = n; o.countLabel = null; }
   var nm = prompt('שם (לא חובה)', o.taxon_name || '');
   if (nm !== null && nm.trim() !== (o.taxon_name || '')) { o.taxon_name = nm.trim(); o.taxon_level = o.taxon_name ? (o.taxon_level || 'species') : ''; if (o.taxon_name) o.label = o.taxon_name; }
+  var nt = prompt('הערה (לא חובה)', o.note || ''); if (nt !== null) o.note = nt.trim().slice(0, 300);
   saveDraft(); toast('התצפית עודכנה'); if (after) after();
 }
 function obsListSheet() {   // during the search: tap the observation count to see and fix them
@@ -1716,10 +1753,11 @@ function packVisit(auto) {
     auto:auto, scope:inExpertArea() ? 'expert' : '',   // fixed when recorded: decides the experts' or the community's sheet
     visit:{ visit_id:visit.visit_id, cell_id:visit.cell.id, quality:visit.quality, veg:visit.veg || '', start:visit.start, end:visit.end,
             test:TEST_MODE_ALLOWED && store('testMode') ? 1 : 0, replaced_of:visit.cell.replaced_of || '', replaced_reason:visit.cell.replaced_reason || '',
-            quality_after:visit.quality_after || '', passable:visit.passable || '', blocked_by:(visit.blocked_by || []).join(',') },
+            quality_after:visit.quality_after || '', passable:visit.passable || '', blocked_by:(visit.blocked_by || []).join(','),
+            conifers:(visit.conifers || []).join(';'), broadleaves:(visit.broadleaves || []).join(';'), tree_height:visit.tree_height || '', shrubs:visit.shrubs || '', site_note:(visit.site_note || '').trim() },
     observations:visit.observations.map(function (o) {
       return { obs_id:o.obs_id, t:o.t, lat:o.lat, lon:o.lon, acc:o.acc, count:o.count,
-               taxon_level:o.taxon_level, taxon_name:o.taxon_name, label:o.label, substrate:o.substrate || '', photos:o.photos };
+               taxon_level:o.taxon_level, taxon_name:o.taxon_name, label:o.label, substrate:o.substrate || '', note:o.note || '', photos:o.photos };
     }),
     track:visit.track
   };
@@ -1925,6 +1963,7 @@ function openNaming() {
             return '<button type="button" data-v="' + l[0] + '" class="' + (l[0] === lv ? 'on' : '') + '">' + l[1] + '</button>'; }).join('') + '</div>' +
           '<input type="text" data-nm="' + i + '" placeholder="השם, למשל Suillus granulatus" value="' + esc(o.id_name || o.taxon_name || '') + '" style="direction:ltr;text-align:left">' +
           '<label class="muted" style="display:block;margin-top:6px">מספר פרטים <input type="number" min="1" inputmode="numeric" data-cn="' + i + '" value="' + esc(o.count_fix || o.count) + '" style="width:90px;display:inline-block"></label>' +
+          '<textarea data-nt="' + i + '" maxlength="300" placeholder="הערה, לא חובה" style="width:100%;min-height:64px;font:inherit;padding:10px;border-radius:10px;border:1px solid #bbb;box-sizing:border-box;margin-top:8px">' + esc(o.note || '') + '</textarea>' +
           '<button class="small" data-save="' + i + '" style="margin-top:6px">שמירה</button></div>';
       }).join('');
     var thumbs = [], thumbRun = ++nameRun;   // photos load two at a time: the server answers one call after the other
@@ -1943,7 +1982,7 @@ function openNaming() {
         var level = on ? on.dataset.v : '';
         if (!name && level) { toast('כתבו שם, או בחרו "לא יודע/ת"'); return; }
         var cn = parseInt(box.querySelector('[data-cn="' + i + '"]').value, 10), cnt = cn > 0 && String(cn) !== String(o.count_fix || o.count) ? cn : '';
-        api('nameObs', { obs_id:o.obs_id, level:level, name:name, count:cnt }).then(function () {
+        api('nameObs', { obs_id:o.obs_id, level:level, name:name, count:cnt, note:box.querySelector('[data-nt="' + i + '"]').value.trim() }).then(function () {
           if (cnt) o.count_fix = cnt;
           if (!(o.id_name || o.id_level)) { named++; $('nameCount').textContent = named + ' מתוך ' + obs.length + ' תצפיות קיבלו שם'; }
           o.id_name = name || '-'; o.id_level = level;
@@ -2109,7 +2148,7 @@ var Mock = (function () {
       return { visit_id:v.visit_id, email:v.email, cell_id:v.cell_id, cell:byId[v.cell_id] ? pub(byId[v.cell_id]) : null, quality:v.quality, start:v.start,
                minutes:(v.end - v.start) / 60000, nothing_found:v.nothing_found,
                observations:S.obs.filter(function (o) { return o.visit_id === v.visit_id; })
-                 .map(function (o) { return { obs_id:o.obs_id, lat:o.lat, lon:o.lon, count:o.count, label:o.label, photos:o.photos }; }) };
+                 .map(function (o) { return { obs_id:o.obs_id, lat:o.lat, lon:o.lon, count:o.count, label:o.label, note:o.note, photos:o.photos }; }) };
     });
   }
   return { state:S, call:function (b) {
