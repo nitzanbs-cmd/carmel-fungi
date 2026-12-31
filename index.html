@@ -173,7 +173,7 @@
     <p>במבט ראשון, עד כמה המקום נראה לך טוב לפטריות?</p>
     <div class="rate" id="rate"></div>
     <p class="muted" style="display:flex;justify-content:space-between"><span>5 = מצוין</span><span>1 = גרוע</span></p>
-    <p style="margin-top:6px">מה הצמחייה בתא?</p>
+    <p style="margin-top:6px">מה הצמחייה בתא? <span class="muted">אפשר לסמן כמה</span></p>
     <div class="chips" id="vegSeen"></div>
     <p>בלחיצה על "התחלתי" מתחיל טיימר של <b id="minutesTxt">20</b> דקות. אפשר לחפש בכל התא, ונשמע צליל אם יוצאים ממנו.</p>
     <button id="btnSound" class="second small" type="button">🔊 בדיקת צליל</button>
@@ -1212,7 +1212,7 @@ $('btnOutbox').onclick = function () {
 var visit = null;   // the visit in progress
 // what the expert sees in the cell (from funGISc): oaks, eucalyptus and maquis apart; 'other' with free text (other:text)
 var VEG_SEEN = [['oak', '🌳 אלונים'], ['maquis', '🌳🌿 חורש ים תיכוני מעורב'], ['eucalyptus', '🌳 אקליפטוסים'], ['broadleaf', '🌳 רחבי עלים אחרים'],
-                ['conifer', '🌲 אורנים / מחטנים'], ['mixed', '🌳🌲 מעורב מחטני ורחבי עלים'],
+                ['pine', '🌲 אורנים'], ['cypress', '🌲 ברושים'], ['conifer', '🌲 מחטנים אחרים'],
                 ['shrubs', '🌿 שיחים'], ['batha', '🌾 בתה'], ['other', '✏️ אחר'], ['unknown', '❓ לא יודע/ת']];
 function arrive(cell, num) {
   var d = draftMem;
@@ -1224,18 +1224,19 @@ function arrive(cell, num) {
   var r = $('rate'); r.innerHTML = '';
   [1, 2, 3, 4, 5].forEach(function (q) {
     var b = document.createElement('button'); b.textContent = q;
-    b.onclick = function () { visit.quality = q; r.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); $('btnStart').disabled = visit.veg === null; };
+    b.onclick = function () { visit.quality = q; r.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); $('btnStart').disabled = !visit.veg; };
     r.appendChild(b);
   });
-  var vs = $('vegSeen'); vs.innerHTML = '';
-  VEG_SEEN.forEach(function (v) {
-    var b = document.createElement('button'); b.type = 'button'; b.textContent = v[1];
-    b.onclick = function () {
-      if (v[0] === 'other') { var w = prompt('מה יש בתא?', ''); if (!w || !w.trim()) return; visit.veg = 'other:' + w.trim().slice(0, 50); }
-      else visit.veg = v[0];
-      vs.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); $('btnStart').disabled = !visit.quality; };
-    vs.appendChild(b);
-  });
+  function drawVegSeen() {   // several can be marked (31.12); saved as oak;cypress;shrubs
+    var vs = $('vegSeen'), sel = visit.veg ? visit.veg.split(';') : []; vs.innerHTML = '';
+    VEG_SEEN.forEach(function (v) {
+      var b = document.createElement('button'), hit = sel.filter(function (z) { return z.split(':')[0] === v[0]; })[0];
+      b.type = 'button'; b.textContent = hit && v[0] === 'other' ? '✏️ ' + hit.slice(6) : v[1]; b.className = hit ? 'on' : '';
+      b.onclick = function () { visit.veg = treePick(sel, v[0], 'מה יש בתא?').join(';') || null; $('btnStart').disabled = !(visit.quality && visit.veg); drawVegSeen(); };
+      vs.appendChild(b);
+    });
+  }
+  drawVegSeen();
   $('btnStart').disabled = true;
   show('sArrive'); $('menu').classList.add('hidden');
 }
@@ -1680,12 +1681,12 @@ var CONIFERS = [['pine', 'אורן'], ['cypress', 'ברוש'], ['other', '✏️
 var BROADLEAVES = [['oak', 'אלון'], ['pistacia', 'אלה'], ['carob', 'חרוב'], ['eucalyptus', 'אקליפטוס'], ['other', '✏️ אחר'], ['none', 'אין']];
 var HEIGHTS = [['low', 'נמוכים'], ['medium', 'בינוניים'], ['tall', 'גבוהים']];
 var SHRUBS = [['none', 'אין'], ['few', 'מעט'], ['many', 'הרבה']];
-function treePick(list, k) {   // several can be marked; 'none' stands alone; 'other' asks what
+function treePick(list, k, ask) {   // several can be marked; 'none' and 'unknown' stand alone; 'other' asks what
   list = (list || []).slice(); var at = list.findIndex(function (z) { return z.split(':')[0] === k; });
   if (at >= 0) { list.splice(at, 1); return list; }
-  if (k === 'none') return ['none'];
-  if (k === 'other') { var w = prompt('איזה עץ?', ''); if (!w || !w.trim()) return list; k = 'other:' + w.trim().replace(/;/g, ',').slice(0, 60); }
-  return list.filter(function (z) { return z !== 'none'; }).concat(k);
+  if (k === 'none' || k === 'unknown') return [k];
+  if (k === 'other') { var w = prompt(ask || 'איזה עץ?', ''); if (!w || !w.trim()) return list; k = 'other:' + w.trim().replace(/;/g, ',').slice(0, 60); }
+  return list.filter(function (z) { return z !== 'none' && z !== 'unknown'; }).concat(k);
 }
 function drawEndRate() {
   var on = inExpertArea(); $('endRate').classList.toggle('hidden', !on);
